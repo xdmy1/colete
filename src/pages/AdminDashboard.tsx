@@ -17,10 +17,12 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useAuth } from '../hooks/useAuth'
-import { useAllParcels, useAllDrivers, useReorderParcels, useTransferParcels, useUpdateParcel, useDeleteParcel, useMarkAllDelivered, useUpdateDriver, useCreateDriver, useDeleteDriver, useSetDriverRoutes, useDriverRoutes, useDriverParcelStats } from '../hooks/useParcels'
+import { useAllParcels, useCashReport, useAllDrivers, useReorderParcels, useTransferParcels, useUpdateParcel, useDeleteParcel, useMarkAllDelivered, useUpdateDriver, useCreateDriver, useDeleteDriver, useSetDriverRoutes, useDriverRoutes, useDriverParcelStats } from '../hooks/useParcels'
 import { formatPrice, getDestLabel, ROUTES, calcAutoPrice, matchesAddedDateTime, normalizePhone, cleanPhone2, hasPhoneNumber, compareBySeriesThenNumber } from '../lib/utils'
 import type { DestinationCode } from '../lib/utils'
-import { exportParcelsToExcel, exportCashReportToExcel } from '../lib/exportExcel'
+import { exportParcelsToExcel } from '../lib/exportExcel'
+import CashReportModal from '../components/CashReportModal'
+import { buildCashReport, weekStart } from '../lib/cashReport'
 import { backdropClose } from '../lib/backdropClose'
 import type { Parcel, Profile, DriverRouteInput, ContactDetails } from '../lib/types'
 import { PIN_LENGTH, PIN_ERROR, isValidPin } from '../lib/pin'
@@ -238,24 +240,9 @@ export default function AdminDashboard() {
   const totalActive = modeParcels.filter((p) => p.status === 'pending').length
   const totalDelivered = modeParcels.filter((p) => p.status === 'delivered').length
 
-  // Dare de seama: COD livrate + achitate, grupate pe sofer
-  const cashReport = useMemo(() => {
-    const codCollected = (parcels || []).filter(
-      (p) => p.payment_status === 'cod' && p.status === 'delivered' && p.cash_collected
-    )
-    const byDriver = new Map<string, Parcel[]>()
-    for (const p of codCollected) {
-      const list = byDriver.get(p.driver_id) || []
-      list.push(p)
-      byDriver.set(p.driver_id, list)
-    }
-    return Array.from(byDriver.entries()).map(([driverId, items]) => {
-      const gbp = items.filter(p => p.currency === 'GBP' && !p.paid_mdl_amount).reduce((s, p) => s + p.price, 0)
-      const eur = items.filter(p => p.currency === 'EUR' && !p.paid_mdl_amount).reduce((s, p) => s + p.price, 0)
-      const mdl = items.reduce((s, p) => s + (p.paid_mdl_amount ?? 0), 0)
-      return { driverId, items, gbp, eur, mdl }
-    }).sort((a, b) => getDriverName(a.driverId).localeCompare(getDriverName(b.driverId)))
-  }, [parcels, drivers])
+  // Dare de seamă („$”): coletele săptămânii pe om, Spre MD / Din MD
+  const cashReportQuery = useCashReport({ excludedDestinations: excludedDest, enabled: showCashReport })
+  const cashReport = buildCashReport(cashReportQuery.data ?? [], weekStart(), getDriverName)
 
   return (
     <Layout
@@ -841,85 +828,12 @@ export default function AdminDashboard() {
 
       {/* Dare de seama Modal */}
       {showCashReport && (
-        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-40 flex items-end sm:items-center justify-center">
-          <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[90vh] flex flex-col border border-card-border">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-card-border shrink-0">
-              <div>
-                <h2 className="text-lg font-extrabold text-slate-800">Dare de seamă</h2>
-                <p className="text-xs text-slate-400">COD marcate livrate + achitate</p>
-              </div>
-              <div className="flex items-center gap-2">
-                {cashReport.length > 0 && (
-                  <button
-                    onClick={() => exportCashReportToExcel(
-                      cashReport.map(r => ({ ...r, driverName: getDriverName(r.driverId), mdl: r.mdl ?? 0 }))
-                    )}
-                    className="flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold text-blue-600 border border-blue-200 hover:bg-blue-50 transition-colors"
-                  >
-                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                    </svg>
-                    Excel
-                  </button>
-                )}
-                <button
-                  onClick={() => setShowCashReport(false)}
-                  className="w-9 h-9 flex items-center justify-center rounded-full border border-card-border text-slate-400 hover:text-slate-600 hover:bg-gray-50"
-                >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-            <div className="overflow-y-auto px-5 py-4 space-y-5">
-              {cashReport.length === 0 ? (
-                <p className="text-center text-slate-400 py-8">Niciun colet COD achitat încă.</p>
-              ) : (
-                <>
-                  {cashReport.map(({ driverId, items, gbp, eur }) => (
-                    <div key={driverId} className="rounded-2xl border border-card-border overflow-hidden">
-                      <div className="bg-blue-50 border-b border-blue-100 px-4 py-2.5 flex items-center justify-between">
-                        <span className="font-bold text-blue-800 text-sm">{getDriverName(driverId)}</span>
-                        <span className="text-xs font-bold text-blue-700">
-                          {gbp > 0 && `£${gbp.toFixed(2)}`}
-                          {gbp > 0 && eur > 0 && ' + '}
-                          {eur > 0 && `€${eur.toFixed(2)}`}
-                        </span>
-                      </div>
-                      <div className="divide-y divide-card-border">
-                        {items.map((p) => (
-                          <div key={p.id} className="px-4 py-2.5 flex items-center justify-between">
-                            <div className="min-w-0">
-                              <span className="font-bold text-slate-800 text-sm">{p.human_id}</span>
-                              <span className="text-xs text-slate-400 ml-2 truncate">{p.receiver_details.name}</span>
-                            </div>
-                            <span className="text-sm font-bold text-emerald-700 ml-3 whitespace-nowrap">
-                              {formatPrice(p.price, p.currency)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                  <div className="rounded-2xl bg-slate-800 px-4 py-3 flex items-center justify-between">
-                    <span className="text-sm font-bold text-white">Total general</span>
-                    <span className="text-sm font-bold text-white">
-                      {(() => {
-                        const totalGbp = cashReport.reduce((s, r) => s + r.gbp, 0)
-                        const totalEur = cashReport.reduce((s, r) => s + r.eur, 0)
-                        const parts = []
-                        if (totalGbp > 0) parts.push(`£${totalGbp.toFixed(2)}`)
-                        if (totalEur > 0) parts.push(`€${totalEur.toFixed(2)}`)
-                        return parts.join(' + ')
-                      })()}
-                    </span>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
+        <CashReportModal
+          reports={cashReport}
+          isLoading={cashReportQuery.isLoading}
+          driverName={getDriverName}
+          onClose={() => setShowCashReport(false)}
+        />
       )}
 
       {/* Driver Manager Modal */}

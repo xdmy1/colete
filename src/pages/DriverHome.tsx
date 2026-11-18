@@ -3,12 +3,13 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import {
   useDriverParcels,
-  useDriverCashReport,
+  useCashReport,
   useMarkDelivered,
   useUpdateParcel,
 } from '../hooks/useParcels'
 import { formatPrice, getDestLabel, calcAutoPrice, matchesAddedDateTime, normalizePhone, cleanPhone2, hasPhoneNumber, compareBySeriesThenNumber } from '../lib/utils'
-import { exportCashReportToExcel } from '../lib/exportExcel'
+import CashReportModal from '../components/CashReportModal'
+import { buildCashReport, weekStart } from '../lib/cashReport'
 import { backdropClose } from '../lib/backdropClose'
 import type { Parcel, ContactDetails } from '../lib/types'
 import Layout from '../components/Layout'
@@ -31,7 +32,6 @@ export default function DriverHome() {
   const { profile, logout } = useAuth()
   const navigate = useNavigate()
   const { data: parcels, isLoading } = useDriverParcels(profile?.id)
-  const { data: cashReportParcels = [] } = useDriverCashReport(profile?.id)
   const markDelivered = useMarkDelivered(profile?.id || '')
   const updateParcel = useUpdateParcel()
   const [selectedParcel, setSelectedParcel] = useState<Parcel | null>(null)
@@ -56,12 +56,9 @@ export default function DriverHome() {
   const allActive = (parcels?.filter((p) => p.status === 'pending' && (collectionsMode ? p.record_type === 'collection' : p.record_type !== 'collection')) || []).sort(compareBySeriesThenNumber)
   const allDelivered = (parcels?.filter((p) => p.status === 'delivered' && (collectionsMode ? p.record_type === 'collection' : p.record_type !== 'collection')) || []).sort(compareBySeriesThenNumber)
 
-  // Dare de seamă: toate coletele cu cash primit (COD livrat + achitat cash de expeditor)
-  // Folosim hook separat ca să includă și coletele arhivate (livrate în aceeași săptămână)
-  const codCollected = cashReportParcels
-  const codGbp = codCollected.filter(p => p.currency === 'GBP' && !p.paid_mdl_amount).reduce((s, p) => s + p.price, 0)
-  const codEur = codCollected.filter(p => p.currency === 'EUR' && !p.paid_mdl_amount).reduce((s, p) => s + p.price, 0)
-  const codMdl = codCollected.reduce((s, p) => s + (p.paid_mdl_amount ?? 0), 0)
+  // Dare de seamă („$”): coletele mele din săptămâna aceasta, Spre MD / Din MD
+  const cashReportQuery = useCashReport({ driverId: profile?.id, enabled: showCashReport && !!profile?.id })
+  const cashReport = buildCashReport(cashReportQuery.data ?? [], weekStart())
 
   // Rute unice din toate coletele
   const uniqueRoutes = Array.from(
@@ -421,81 +418,13 @@ export default function DriverHome() {
 
       {/* Dare de seama Modal */}
       {showCashReport && (
-        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-40 flex items-end sm:items-center justify-center">
-          <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[90vh] flex flex-col border border-card-border">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-card-border shrink-0">
-              <div>
-                <h2 className="text-lg font-extrabold text-slate-800">Dare de seamă</h2>
-                <p className="text-xs text-slate-400">Toate încasările cash din săptămâna curentă</p>
-              </div>
-              <div className="flex items-center gap-2">
-                {codCollected.length > 0 && (
-                  <button
-                    onClick={() => exportCashReportToExcel([{
-                      driverName: profile?.username || 'Șofer',
-                      items: codCollected,
-                      gbp: codGbp,
-                      eur: codEur,
-                      mdl: codMdl,
-                    }], `dare_de_seama_${profile?.username || 'sofer'}.xlsx`)}
-                    className="flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold text-blue-600 border border-blue-200 hover:bg-blue-50 transition-colors"
-                  >
-                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                    </svg>
-                    Excel
-                  </button>
-                )}
-                <button
-                  onClick={() => setShowCashReport(false)}
-                  className="w-9 h-9 flex items-center justify-center rounded-full border border-card-border text-slate-400 hover:text-slate-600 hover:bg-gray-50"
-                >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-            <div className="overflow-y-auto px-5 py-4 space-y-2">
-              {codCollected.length === 0 ? (
-                <p className="text-center text-slate-400 py-8">Nicio încasare cash în săptămâna curentă.</p>
-              ) : (
-                <>
-                  {codCollected.map((p) => (
-                    <div key={p.id} className="flex items-center justify-between px-4 py-3 rounded-2xl border border-card-border">
-                      <div className="min-w-0">
-                        <span className="font-bold text-slate-800 text-sm">{p.human_id}</span>
-                        <span className="text-xs text-slate-400 ml-2">
-                          {p.payment_status === 'paid' ? p.sender_details.name : p.receiver_details.name}
-                        </span>
-                        {p.payment_status === 'paid' && (
-                          <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded-full bg-blue-50 text-blue-600 border border-blue-200 font-semibold">
-                            expeditor
-                          </span>
-                        )}
-                      </div>
-                      <span className="text-sm font-bold text-emerald-700 ml-3 whitespace-nowrap">
-                        {p.paid_mdl_amount
-                          ? `${p.paid_mdl_amount.toFixed(0)} MDL`
-                          : formatPrice(p.price, p.currency)}
-                      </span>
-                    </div>
-                  ))}
-                  <div className="rounded-2xl bg-slate-800 px-4 py-3 flex items-center justify-between mt-2">
-                    <span className="text-sm font-bold text-white">Total</span>
-                    <span className="text-sm font-bold text-white">
-                      {[
-                        codGbp > 0 && `£${codGbp.toFixed(2)}`,
-                        codEur > 0 && `€${codEur.toFixed(2)}`,
-                        codMdl > 0 && `${codMdl.toFixed(0)} MDL`,
-                      ].filter(Boolean).join(' + ')}
-                    </span>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
+        <CashReportModal
+          reports={cashReport}
+          isLoading={cashReportQuery.isLoading}
+          single
+          excelFilename={`dare_de_seama_${profile?.username || 'sofer'}.xlsx`}
+          onClose={() => setShowCashReport(false)}
+        />
       )}
 
       {/* Feedback Modal */}

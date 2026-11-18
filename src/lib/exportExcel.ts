@@ -151,6 +151,8 @@ export async function exportParcelsToExcel(
 export interface CashReportGroup {
   driverName: string
   items: Parcel[]
+  /** Rubrici (ex. „Spre MD” / „Din MD”); lipsă = doar `items`. */
+  sections?: { label: string; items: Parcel[] }[]
   gbp: number
   eur: number
   mdl: number
@@ -185,11 +187,12 @@ export async function exportCashReportToExcel(
     { key: 'receiver', width: 26 },
     { key: 'phone',    width: 16 },
     { key: 'bucati',   width: 10 },
+    { key: 'pay',      width: 16 },
     { key: 'amount',   width: 14 },
   ]
 
   // Header row
-  const headerRow = sheet.addRow(['ID', 'Rută', 'Destinatar', 'Telefon', 'Buc.', 'Sumă'])
+  const headerRow = sheet.addRow(['ID', 'Rută', 'Destinatar', 'Telefon', 'Buc.', 'Plată', 'Sumă'])
   headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 }
   headerRow.fill = HEADER_FILL
   headerRow.height = 22
@@ -201,29 +204,38 @@ export async function exportCashReportToExcel(
 
   for (const group of groups) {
     // Driver row
-    const driverRow = sheet.addRow([group.driverName, '', '', '', '', ''])
+    const driverRow = sheet.addRow([group.driverName, '', '', '', '', '', ''])
     driverRow.font = { bold: true, color: { argb: 'FF1E40AF' }, size: 11 }
     driverRow.fill = DRIVER_FILL
     driverRow.height = 20
     driverRow.alignment = { vertical: 'middle' }
-    sheet.mergeCells(`A${driverRow.number}:F${driverRow.number}`)
+    sheet.mergeCells(`A${driverRow.number}:G${driverRow.number}`)
 
-    // Parcel rows
-    for (const p of group.items) {
-      const amountStr = p.paid_mdl_amount
-        ? `${p.paid_mdl_amount.toFixed(0)} MDL`
-        : formatPrice(p.price, p.currency)
-      const row = sheet.addRow([
-        p.human_id,
-        `${getDestLabel(p.origin_code)} → ${getDestLabel(p.delivery_destination)}`,
-        p.receiver_details.name,
-        p.receiver_details.phone,
-        p.nr_bucati,
-        amountStr,
-      ])
-      row.height = 18
-      row.alignment = { vertical: 'middle' }
-      row.getCell('amount').font = { bold: true, color: { argb: 'FF065F46' } }
+    // Parcel rows (pe rubrici, dacă sunt)
+    const parts = group.sections ?? [{ label: '', items: group.items }]
+    for (const part of parts) {
+      if (part.label) {
+        const secRow = sheet.addRow([`${part.label} · ${part.items.length}`, '', '', '', '', '', ''])
+        secRow.font = { bold: true, color: { argb: 'FF475569' } }
+        sheet.mergeCells(`A${secRow.number}:G${secRow.number}`)
+      }
+      for (const p of part.items) {
+        const amountStr = p.paid_mdl_amount
+          ? `${p.paid_mdl_amount.toFixed(0)} MDL`
+          : formatPrice(p.price, p.currency)
+        const row = sheet.addRow([
+          p.human_id,
+          `${getDestLabel(p.origin_code)} → ${getDestLabel(p.delivery_destination)}`,
+          p.receiver_details.name,
+          p.receiver_details.phone,
+          p.nr_bucati,
+          `${p.payment_status === 'paid' ? 'achitat' : p.payment_status === 'transfer' ? 'transfer' : 'COD'}${p.status === 'delivered' ? ' · livrat' : ''}`,
+          amountStr,
+        ])
+        row.height = 18
+        row.alignment = { vertical: 'middle' }
+        row.getCell('amount').font = { bold: true, color: { argb: 'FF065F46' } }
+      }
     }
 
     // Subtotal row
@@ -232,7 +244,7 @@ export async function exportCashReportToExcel(
     if (group.eur > 0) subtotalParts.push(`€${group.eur.toFixed(2)}`)
     if (group.mdl > 0) subtotalParts.push(`${group.mdl.toFixed(0)} MDL`)
 
-    const subRow = sheet.addRow(['', '', '', '', `Subtotal ${group.driverName}:`, subtotalParts.join(' + ')])
+    const subRow = sheet.addRow(['', '', '', '', '', `Subtotal ${group.driverName}:`, subtotalParts.join(' + ')])
     subRow.font = { bold: true, italic: true, color: { argb: 'FF1E40AF' } }
     subRow.fill = SUBTOTAL_FILL
     subRow.height = 19
@@ -253,7 +265,7 @@ export async function exportCashReportToExcel(
   if (totalEur > 0) totalParts.push(`€${totalEur.toFixed(2)}`)
   if (totalMdl > 0) totalParts.push(`${totalMdl.toFixed(0)} MDL`)
 
-  const totalRow = sheet.addRow(['', '', '', '', 'TOTAL GENERAL:', totalParts.join(' + ')])
+  const totalRow = sheet.addRow(['', '', '', '', '', 'TOTAL GENERAL:', totalParts.join(' + ')])
   totalRow.font = { bold: true, size: 12, color: { argb: 'FFFFFFFF' } }
   totalRow.fill = TOTAL_FILL
   totalRow.height = 24

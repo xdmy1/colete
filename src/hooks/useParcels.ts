@@ -755,24 +755,39 @@ export function useMarkAllDelivered() {
   })
 }
 
-// Raport dare de seamă: toate coletele livrate cu cash_collected în săptămâna curentă
-export function useDriverCashReport(driverId: string | undefined) {
+// Dare de seamă („$”): coletele din săptămâna aceasta — tot ce e nearhivat
+// (și cele de azi) + ce s-a livrat / înregistrat de luni încoace (arhivate la
+// livrare). driverId → doar ale lui; fără → toți (admin).
+export function useCashReport(opts: {
+  driverId?: string
+  excludedDestinations?: string[] | null
+  enabled?: boolean
+}) {
+  const { driverId, excludedDestinations, enabled = true } = opts
   return useQuery({
-    queryKey: ['cash-report', driverId],
+    queryKey: ['cash-report', driverId ?? 'all', excludedDestinations ?? []],
     queryFn: async () => {
-      if (!driverId) return []
-      const { getCurrentWeekId } = await import('../lib/utils')
-      const weekId = getCurrentWeekId()
-      const { data, error } = await supabase
+      const { weekStart } = await import('../lib/cashReport')
+      const since = `"${weekStart().toISOString()}"`
+      let q = supabase
         .from('parcels')
         .select('*')
-        .eq('driver_id', driverId)
-        .eq('week_id', weekId)
-        .eq('cash_collected', true)
-        .eq('status', 'delivered')
+        .neq('record_type', 'collection')
+        .or(`is_archived.eq.false,delivered_at.gte.${since},created_at.gte.${since}`)
+      if (driverId) q = q.eq('driver_id', driverId)
+      const { data, error } = await q
       if (error) throw error
-      return data as import('../lib/types').Parcel[]
+      let parcels = data as import('../lib/types').Parcel[]
+      if (excludedDestinations && excludedDestinations.length > 0) {
+        parcels = parcels.filter(
+          (p) =>
+            !excludedDestinations.includes(p.origin_code) &&
+            !excludedDestinations.includes(p.delivery_destination)
+        )
+      }
+      return parcels
     },
-    enabled: !!driverId,
+    enabled,
+    staleTime: 0,
   })
 }

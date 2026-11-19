@@ -422,6 +422,7 @@ export default function DriverHome() {
           reports={cashReport}
           isLoading={cashReportQuery.isLoading}
           single
+          driverName={() => profile?.username || 'Șofer'}
           excelFilename={`dare_de_seama_${profile?.username || 'sofer'}.xlsx`}
           onClose={() => setShowCashReport(false)}
         />

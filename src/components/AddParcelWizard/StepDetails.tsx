@@ -607,7 +607,7 @@ export default function StepDetails({
               Motivul apare pe colet — nu mai trebuie sunat șoferul (ex: pentru declarația la vamă).
             </p>
             <div className="flex flex-wrap gap-2">
-              {['telefon', 'volum', 'monitor / TV', 'laptop'].map((chip) => (
+              {['telefon', 'volum', 'monitor / TV', 'laptop', 'colectare domiciliu'].map((chip) => (
                 <button
                   key={chip}
                   type="button"

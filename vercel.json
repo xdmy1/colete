@@ -1,13 +1,32 @@
 {
   "redirects": [
     {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "colete.vercel.app"
+        }
+      ],
+      "destination": "https://colete.davo.md/",
+      "permanent": false
+    },
+    {
       "source": "/:path*",
-      "has": [{ "type": "host", "value": "colete.vercel.app" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "colete.vercel.app"
+        }
+      ],
       "destination": "https://colete.davo.md/:path*",
       "permanent": false
     }
   ],
   "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
   ]
 }

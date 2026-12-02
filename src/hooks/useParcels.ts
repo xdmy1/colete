@@ -361,6 +361,9 @@ export function useAddParcel(driverId: string) {
       // coloana separata in tabela si nu vrem migrare de schema
       const receiverDetails = {
         ...parcelData.receiver_details,
+        // cine l-a colectat (dare de seama) — ramane si dupa transfer la alt sofer
+        creator_driver_id: driverId,
+        is_price_outlier: undefined, // nu se mosteneste dintr-un colet copiat
         ...(parcelData.price_note?.trim() ? { price_note: parcelData.price_note.trim() } : {}),
       }
 
@@ -755,29 +758,26 @@ export function useMarkAllDelivered() {
   })
 }
 
-// Dare de seamă („$”): coletele din săptămâna aceasta — tot ce e nearhivat
-// (și cele de azi) + ce s-a livrat / înregistrat de luni încoace (arhivate la
-// livrare). driverId → doar ale lui; fără → toți (admin).
+// Dare de seamă („$”) pe perioada [start, end): coletele achitate / COD
+// înregistrate sau livrate în perioadă + COD-urile încă de livrat. Vin prin
+// /api/admin-drivers (service role): șoferul trebuie să vadă și coletele
+// colectate de el dar transferate altora, pe care RLS nu i le arată. Serverul
+// îi dă șoferului doar coletele lui; adminului — toate.
 export function useCashReport(opts: {
-  driverId?: string
+  start: Date
+  end: Date
   excludedDestinations?: string[] | null
   enabled?: boolean
 }) {
-  const { driverId, excludedDestinations, enabled = true } = opts
+  const { start, end, excludedDestinations, enabled = true } = opts
   return useQuery({
-    queryKey: ['cash-report', driverId ?? 'all', excludedDestinations ?? []],
+    queryKey: ['cash-report', start.toISOString(), end.toISOString(), excludedDestinations ?? []],
     queryFn: async () => {
-      const { weekStart } = await import('../lib/cashReport')
-      const since = `"${weekStart().toISOString()}"`
-      let q = supabase
-        .from('parcels')
-        .select('*')
-        .neq('record_type', 'collection')
-        .or(`is_archived.eq.false,delivered_at.gte.${since},created_at.gte.${since}`)
-      if (driverId) q = q.eq('driver_id', driverId)
-      const { data, error } = await q
-      if (error) throw error
-      let parcels = data as import('../lib/types').Parcel[]
+      const { parcels: data } = await invokeAdminApi<{ parcels: Parcel[] }>('cash_report', {
+        from: start.toISOString(),
+        to: end.toISOString(),
+      })
+      let parcels = data
       if (excludedDestinations && excludedDestinations.length > 0) {
         parcels = parcels.filter(
           (p) =>
@@ -789,5 +789,25 @@ export function useCashReport(opts: {
     },
     enabled,
     staleTime: 0,
+  })
+}
+
+// Admin: marcheaza / demarcheaza un colet ca pret atipic (is_price_outlier).
+// Coloana nu exista — marcajul sta in receiver_details (jsonb), ca price_note.
+// Coletul ramane in dare de seama, dar nu intra in sume.
+export function useSetPriceOutlier() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ parcel, outlier }: { parcel: Parcel; outlier: boolean }) => {
+      const { error } = await supabase
+        .from('parcels')
+        .update({ receiver_details: { ...parcel.receiver_details, is_price_outlier: outlier } })
+        .eq('id', parcel.id)
+      if (error) throw error
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['parcels'] })
+      queryClient.invalidateQueries({ queryKey: ['cash-report'] })
+    },
   })
 }

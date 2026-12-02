@@ -3,14 +3,12 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import {
   useDriverParcels,
-  useCashReport,
   useMarkDelivered,
   useUpdateParcel,
 } from '../hooks/useParcels'
 import { formatPrice, getDestLabel, calcAutoPrice, matchesAddedDateTime, normalizePhone, cleanPhone2, hasPhoneNumber, compareBySeriesThenNumber } from '../lib/utils'
 import CashReportModal from '../components/CashReportModal'
 import DriverAnnouncements from '../components/DriverAnnouncements'
-import { buildCashReport, weekStart } from '../lib/cashReport'
 import { backdropClose } from '../lib/backdropClose'
 import type { Parcel, ContactDetails } from '../lib/types'
 import Layout from '../components/Layout'
@@ -57,9 +55,6 @@ export default function DriverHome() {
   const allActive = (parcels?.filter((p) => p.status === 'pending' && (collectionsMode ? p.record_type === 'collection' : p.record_type !== 'collection')) || []).sort(compareBySeriesThenNumber)
   const allDelivered = (parcels?.filter((p) => p.status === 'delivered' && (collectionsMode ? p.record_type === 'collection' : p.record_type !== 'collection')) || []).sort(compareBySeriesThenNumber)
 
-  // Dare de seamă („$”): coletele mele din săptămâna aceasta, Spre MD / Din MD
-  const cashReportQuery = useCashReport({ driverId: profile?.id, enabled: showCashReport && !!profile?.id })
-  const cashReport = buildCashReport(cashReportQuery.data ?? [], weekStart())
 
   // Rute unice din toate coletele
   const uniqueRoutes = Array.from(
@@ -422,10 +417,8 @@ export default function DriverHome() {
       {/* Dare de seama Modal */}
       {showCashReport && (
         <CashReportModal
-          reports={cashReport}
-          isLoading={cashReportQuery.isLoading}
-          single
-          driverName={() => profile?.username || 'Șofer'}
+          people={profile ? [{ id: profile.id, username: profile.username }] : []}
+          selfId={profile?.id}
           excelFilename={`dare_de_seama_${profile?.username || 'sofer'}.xlsx`}
           onClose={() => setShowCashReport(false)}
         />

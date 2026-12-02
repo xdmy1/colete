@@ -38,6 +38,8 @@ export interface ContactDetails {
   // (jsonb) ca sa nu ceara migrare de schema in Supabase:
   home_delivery?: boolean // livrare la domiciliu in MD (+10) — doar pe receiver_details
   price_note?: string     // motivul pretului manual (ex: "telefon +20") — doar pe receiver_details
+  creator_driver_id?: string // soferul care a creat/colectat coletul (dare de seama) — doar pe receiver_details
+  is_price_outlier?: boolean // pret atipic: exclus din sumele darii de seama — doar pe receiver_details
 }
 
 export interface Parcel {
@@ -74,6 +76,7 @@ export interface Parcel {
   client_id: string | null
   client_address_id: string | null
   updated_at: string
+  is_price_outlier?: boolean | null // nu e coloana azi; marcajul real: receiver_details.is_price_outlier
 }
 
 export interface NewParcelData {

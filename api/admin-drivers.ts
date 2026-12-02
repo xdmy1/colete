@@ -127,6 +127,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // Anunturile proprii le poate citi orice utilizator logat (sofer sau admin)
     if (action === 'announcements_mine') return await myAnnouncements(admin, caller.id, res)
 
+    // Dare de seamă: adminul vede toți șoferii; șoferul doar coletele lui
+    // (inclusiv cele colectate de el și transferate altora — RLS nu i le arată)
+    if (action === 'cash_report') {
+      return await cashReport(admin, body!, callerProfile?.role === 'admin' ? null : caller.id, res)
+    }
+
     if (callerProfile?.role !== 'admin') {
       return res.status(403).json({ error: 'Doar adminii pot gestiona șoferii' })
     }
@@ -557,4 +563,66 @@ async function myAnnouncements(
       ends_on,
     })),
   })
+}
+
+// ── Dare de seamă pe șofer ──
+// Coletele (nu colectările) achitate sau COD atinse în perioada [from, to):
+// înregistrate sau livrate în perioadă, plus COD-urile încă de livrat.
+// Gruparea pe șofer (creator / cine îl are) se face în client (src/lib/cashReport.ts).
+const UUID_RE = /^[0-9a-f-]{36}$/i
+
+type ReportRow = {
+  driver_id: string
+  photo_urls: string[] | null
+  photo_url: string | null
+  receiver_details: { creator_driver_id?: string } | null
+}
+
+// Cine a creat/colectat coletul (aceeasi regula ca creatorOf din client)
+function parcelCreator(p: ReportRow): string {
+  const explicit = p.receiver_details?.creator_driver_id
+  if (explicit) return explicit
+  const prefix = (p.photo_urls?.[0] || p.photo_url || '').split('/')[0]
+  return UUID_RE.test(prefix) ? prefix : p.driver_id
+}
+
+async function cashReport(
+  admin: ReturnType<typeof createClient>,
+  body: Record<string, unknown>,
+  onlyDriverId: string | null,
+  res: VercelResponse
+) {
+  const from = typeof body.from === 'string' ? new Date(body.from) : null
+  const to = typeof body.to === 'string' ? new Date(body.to) : null
+  if (!from || !to || isNaN(from.getTime()) || isNaN(to.getTime()) || to <= from) {
+    return res.status(400).json({ error: 'Perioadă invalidă' })
+  }
+  const f = `"${from.toISOString()}"`
+  const t = `"${to.toISOString()}"`
+
+  const PAGE = 1000
+  const rows: ReportRow[] = []
+  for (let offset = 0; ; offset += PAGE) {
+    const { data, error } = await admin
+      .from('parcels')
+      .select('*')
+      .neq('record_type', 'collection')
+      .in('payment_status', ['paid', 'cod'])
+      .or(
+        `and(created_at.gte.${f},created_at.lt.${t}),` +
+          `and(delivered_at.gte.${f},delivered_at.lt.${t}),` +
+          `and(payment_status.eq.cod,status.neq.delivered,is_archived.eq.false)`
+      )
+      .order('created_at', { ascending: true })
+      .range(offset, offset + PAGE - 1)
+    if (error) return res.status(500).json({ error: `Eroare la citirea coletelor: ${error.message}` })
+    const page = (data ?? []) as unknown as ReportRow[]
+    rows.push(...page)
+    if (page.length < PAGE) break
+  }
+
+  const parcels = onlyDriverId
+    ? rows.filter((p) => p.driver_id === onlyDriverId || parcelCreator(p) === onlyDriverId)
+    : rows
+  return res.status(200).json({ parcels })
 }

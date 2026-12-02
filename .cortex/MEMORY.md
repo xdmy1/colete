@@ -8,7 +8,9 @@
 - UI is Romanian only (no i18n files).
 
 ## Server API / data storage
-- `api/admin-drivers.ts` — the ONLY server function (service role); POST `{action, ...}`. Driver create/update/delete + announcements. Everything except `announcements_mine` requires role=admin.
+- `api/admin-drivers.ts` — the ONLY server function (service role); POST `{action, ...}`. Driver create/update/delete + announcements + `cash_report`. Everything except `announcements_mine` and `cash_report` requires role=admin.
+- Parcels RLS: a driver can only SELECT/UPDATE rows where driver_id = self (transferred-away parcels are invisible to him) — use the API when a driver needs more.
+- parcels columns: NO creator/holder/outlier columns. `driver_id` = current holder (transfer changes it and adds label 'L'). Creator = `receiver_details.creator_driver_id` (set on insert since Dec 2026), else prefix of `photo_urls[0]` (`<driverId>/<week>/…`, every parcel has photos), else driver_id.
 - Client calls it via `invokeAdminApi` (exported from `src/hooks/useParcels.ts`); a 401 signs the user out.
 - DB tables: profiles, driver_route_ranges, parcels, clients, client_addresses. No DDL possible from Cortex — for new data without a table, use a JSON file in Storage via the API.
 - `api/` is NOT covered by `npx tsc -b` (tsconfig includes only src); old code there has supabase generic type errors if checked standalone.
@@ -19,3 +21,9 @@
 - `src/hooks/useAnnouncements.ts` — types + react-query hooks.
 - `src/components/AnnouncementsModal.tsx` — admin UI (button "Anunțuri" in AdminDashboard header): routes chips narrow the driver list, driver chips, period, edit/copy/delete, status Activ/Programat/Expirat.
 - `src/components/DriverAnnouncements.tsx` — banner at top of DriverHome; "Am citit" collapses it (localStorage `colete-ann-read:<userId>`).
+
+## Dare de seamă („$” button, admin + driver)
+- `src/lib/cashReport.ts` — per-driver report logic: section 1 „Colectat și achitat” (payment_status='paid', creator = driver, created in period); section 2 „De încasat la livrare (COD)” (payment_status='cod', driver_id = driver; created/delivered in period or still open). COD counts as încasat when status='delivered' && cash_collected. Sums per currency (GBP/EUR/MDL when paid_mdl_amount), never added together; `isPriceOutlier` parcels shown but excluded. `creatorOf` mirrors `parcelCreator` in the API.
+- `src/components/CashReportModal.tsx` — self-contained: driver selector (admin, „Toți șoferii”), period from/to (default Monday..today), fetches via `useCashReport({start,end})`, Excel, admin link „exclude din sume”.
+- `useCashReport` / `useSetPriceOutlier` in `src/hooks/useParcels.ts`; data via API action `cash_report` (paginated 1000; driver gets only his own parcels). Outlier flag lives in `receiver_details.is_price_outlier`.
+- Excel: `exportCashReportToExcel` in `src/lib/exportExcel.ts` (columns Nr, Expeditor, Destinatar, Sumă, Monedă, Status, Notă).

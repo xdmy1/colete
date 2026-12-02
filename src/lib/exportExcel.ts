@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs'
 import type { ContactDetails, Parcel } from './types'
 import { getDestLabel, formatPrice } from './utils'
 import { getPhotoUrl } from '../hooks/usePhotoUrl'
+import { amountOf, isPriceOutlier, parcelStatusText } from './cashReport'
 
 // Ori orasul, ori adresa exacta — o singura coloana in Excel, ca sa nu fie
 // nevoie de mutat manual date dintr-o coloana in alta.
@@ -146,13 +147,16 @@ export async function exportParcelsToExcel(
   URL.revokeObjectURL(link.href)
 }
 
-// ── Export dare de seama (COD achitate) ──
+// ── Export dare de seama (pe șofer: colectat și achitat / COD de încasat) ──
 
 export interface CashReportGroup {
   driverName: string
   items: Parcel[]
-  /** Rubrici (ex. „Spre MD” / „Din MD”); lipsă = doar `items`. */
-  sections?: { label: string; items: Parcel[] }[]
+  /** Rubrici; `summary` = rânduri de total sub rubrică. Lipsă = doar `items`. */
+  sections?: { label: string; items: Parcel[]; summary?: { label: string; value: string }[] }[]
+  /** Rânduri de total pe șofer; lipsă = „Subtotal” din gbp/eur/mdl. */
+  totals?: { label: string; value: string }[]
+  /** Totalul pe șofer (încasat), pe monedă — nu se adună între ele. */
   gbp: number
   eur: number
   mdl: number
@@ -183,16 +187,16 @@ export async function exportCashReportToExcel(
 
   sheet.columns = [
     { key: 'id',       width: 12 },
-    { key: 'route',    width: 22 },
-    { key: 'receiver', width: 26 },
-    { key: 'phone',    width: 16 },
-    { key: 'bucati',   width: 10 },
-    { key: 'pay',      width: 16 },
-    { key: 'amount',   width: 14 },
+    { key: 'sender',   width: 24 },
+    { key: 'receiver', width: 24 },
+    { key: 'amount',   width: 12 },
+    { key: 'currency', width: 9 },
+    { key: 'status',   width: 26 },
+    { key: 'note',     width: 30 },
   ]
 
   // Header row
-  const headerRow = sheet.addRow(['ID', 'Rută', 'Destinatar', 'Telefon', 'Buc.', 'Plată', 'Sumă'])
+  const headerRow = sheet.addRow(['Nr.', 'Expeditor', 'Destinatar', 'Sumă', 'Monedă', 'Status', 'Notă'])
   headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 }
   headerRow.fill = HEADER_FILL
   headerRow.height = 22
@@ -220,21 +224,27 @@ export async function exportCashReportToExcel(
         sheet.mergeCells(`A${secRow.number}:G${secRow.number}`)
       }
       for (const p of part.items) {
-        const amountStr = p.paid_mdl_amount
-          ? `${p.paid_mdl_amount.toFixed(0)} MDL`
-          : formatPrice(p.price, p.currency)
+        const amount = amountOf(p)
+        const outlier = isPriceOutlier(p)
         const row = sheet.addRow([
           p.human_id,
-          `${getDestLabel(p.origin_code)} → ${getDestLabel(p.delivery_destination)}`,
+          p.sender_details.name,
           p.receiver_details.name,
-          p.receiver_details.phone,
-          p.nr_bucati,
-          `${p.payment_status === 'paid' ? 'achitat' : p.payment_status === 'transfer' ? 'transfer' : 'COD'}${p.status === 'delivered' ? ' · livrat' : ''}`,
-          amountStr,
+          amount.value,
+          amount.currency,
+          parcelStatusText(p),
+          outlier ? 'preț atipic — exclus din sume' : '',
         ])
         row.height = 18
         row.alignment = { vertical: 'middle' }
-        row.getCell('amount').font = { bold: true, color: { argb: 'FF065F46' } }
+        row.getCell('amount').numFmt = '0.00'
+        row.getCell('amount').font = outlier
+          ? { strike: true, color: { argb: 'FF94A3B8' } }
+          : { bold: true, color: { argb: 'FF065F46' } }
+      }
+      for (const line of part.summary ?? []) {
+        const sumRow = sheet.addRow(['', '', '', '', '', line.label, line.value])
+        sumRow.font = { bold: true, color: { argb: 'FF475569' } }
       }
     }
 
@@ -244,12 +254,14 @@ export async function exportCashReportToExcel(
     if (group.eur > 0) subtotalParts.push(`€${group.eur.toFixed(2)}`)
     if (group.mdl > 0) subtotalParts.push(`${group.mdl.toFixed(0)} MDL`)
 
-    const subRow = sheet.addRow(['', '', '', '', '', `Subtotal ${group.driverName}:`, subtotalParts.join(' + ')])
-    subRow.font = { bold: true, italic: true, color: { argb: 'FF1E40AF' } }
-    subRow.fill = SUBTOTAL_FILL
-    subRow.height = 19
-    subRow.alignment = { vertical: 'middle' }
-    subRow.getCell('amount').font = { bold: true, color: { argb: 'FF1E40AF' } }
+    const totals = group.totals ?? [{ label: `Subtotal ${group.driverName}:`, value: subtotalParts.join(' · ') || '0' }]
+    for (const t of totals) {
+      const subRow = sheet.addRow(['', '', '', '', '', t.label, t.value])
+      subRow.font = { bold: true, italic: true, color: { argb: 'FF1E40AF' } }
+      subRow.fill = SUBTOTAL_FILL
+      subRow.height = 19
+      subRow.alignment = { vertical: 'middle' }
+    }
 
     totalGbp += group.gbp
     totalEur += group.eur
@@ -265,7 +277,7 @@ export async function exportCashReportToExcel(
   if (totalEur > 0) totalParts.push(`€${totalEur.toFixed(2)}`)
   if (totalMdl > 0) totalParts.push(`${totalMdl.toFixed(0)} MDL`)
 
-  const totalRow = sheet.addRow(['', '', '', '', '', 'TOTAL GENERAL:', totalParts.join(' + ')])
+  const totalRow = sheet.addRow(['', '', '', '', '', 'TOTAL ÎNCASAT:', totalParts.join(' · ') || '0'])
   totalRow.font = { bold: true, size: 12, color: { argb: 'FFFFFFFF' } }
   totalRow.fill = TOTAL_FILL
   totalRow.height = 24

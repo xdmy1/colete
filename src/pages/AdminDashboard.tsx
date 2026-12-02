@@ -17,13 +17,12 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useAuth } from '../hooks/useAuth'
-import { useAllParcels, useCashReport, useAllDrivers, useReorderParcels, useTransferParcels, useUpdateParcel, useDeleteParcel, useMarkAllDelivered, useUpdateDriver, useCreateDriver, useDeleteDriver, useSetDriverRoutes, useDriverRoutes, useDriverParcelStats } from '../hooks/useParcels'
+import { useAllParcels, useAllDrivers, useReorderParcels, useTransferParcels, useUpdateParcel, useDeleteParcel, useMarkAllDelivered, useUpdateDriver, useCreateDriver, useDeleteDriver, useSetDriverRoutes, useDriverRoutes, useDriverParcelStats } from '../hooks/useParcels'
 import { formatPrice, getDestLabel, ROUTES, calcAutoPrice, matchesAddedDateTime, normalizePhone, cleanPhone2, hasPhoneNumber, compareBySeriesThenNumber } from '../lib/utils'
 import type { DestinationCode } from '../lib/utils'
 import { exportParcelsToExcel } from '../lib/exportExcel'
 import CashReportModal from '../components/CashReportModal'
 import AnnouncementsModal from '../components/AnnouncementsModal'
-import { buildCashReport, weekStart } from '../lib/cashReport'
 import { backdropClose } from '../lib/backdropClose'
 import type { Parcel, Profile, DriverRouteInput, ContactDetails } from '../lib/types'
 import { PIN_LENGTH, PIN_ERROR, isValidPin } from '../lib/pin'
@@ -241,10 +240,6 @@ export default function AdminDashboard() {
   const totalAll = modeParcels.length
   const totalActive = modeParcels.filter((p) => p.status === 'pending').length
   const totalDelivered = modeParcels.filter((p) => p.status === 'delivered').length
-
-  // Dare de seamă („$”): coletele săptămânii pe om, Spre MD / Din MD
-  const cashReportQuery = useCashReport({ excludedDestinations: excludedDest, enabled: showCashReport })
-  const cashReport = buildCashReport(cashReportQuery.data ?? [], weekStart(), getDriverName)
 
   return (
     <Layout
@@ -837,9 +832,9 @@ export default function AdminDashboard() {
       {/* Dare de seama Modal */}
       {showCashReport && (
         <CashReportModal
-          reports={cashReport}
-          isLoading={cashReportQuery.isLoading}
-          driverName={getDriverName}
+          people={drivers ?? []}
+          isAdmin
+          excludedDestinations={excludedDest}
           onClose={() => setShowCashReport(false)}
         />
       )}

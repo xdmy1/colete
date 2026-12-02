@@ -118,19 +118,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .eq('id', caller.id)
       .single()
 
-    if (callerProfile?.role !== 'admin') {
-      return res.status(403).json({ error: 'Doar adminii pot gestiona șoferii' })
-    }
-
     const body = (typeof req.body === 'string' ? JSON.parse(req.body) : req.body) as
       | Record<string, unknown>
       | null
       | undefined
     const action = body?.action
 
+    // Anunturile proprii le poate citi orice utilizator logat (sofer sau admin)
+    if (action === 'announcements_mine') return await myAnnouncements(admin, caller.id, res)
+
+    if (callerProfile?.role !== 'admin') {
+      return res.status(403).json({ error: 'Doar adminii pot gestiona șoferii' })
+    }
+
     if (action === 'create') return await createDriver(admin, body!, res)
     if (action === 'update') return await updateDriver(admin, body!, res)
     if (action === 'delete') return await deleteDriver(admin, body!, caller.id, res)
+    if (action === 'announcements_list') {
+      return res.status(200).json({ announcements: await loadAnnouncements(admin) })
+    }
+    if (action === 'announcements_save') return await saveAnnouncement(admin, body!, caller.id, res)
+    if (action === 'announcements_delete') return await deleteAnnouncement(admin, body!, res)
     return res.status(400).json({ error: 'Acțiune necunoscută' })
   } catch (err) {
     console.error('admin-drivers error:', err)
@@ -387,4 +395,166 @@ async function deleteDriver(
   }
 
   return res.status(200).json({ success: true, deletedParcels: parcelCount })
+}
+
+// ── ANUNTURI pentru soferi ──
+// Nu exista tabel pentru anunturi (schema nu se schimba din aplicatie), asa ca
+// lista sta intr-un fisier JSON intr-un bucket PRIVAT de Storage, citit/scris
+// doar aici, cu service role. Bucket-ul se creeaza singur la prima salvare.
+// Tinta: driver_ids (gol = toti) si routes ('MD>BE'…; gol = toate rutele).
+// Activ intre starts_on si ends_on inclusiv (zile, ora Moldovei) — expira singur.
+
+const ANN_BUCKET = 'announcements'
+const ANN_FILE = 'announcements.json'
+const ROUTE_KEY_RE = /^(UK|BE|NL|MD|DE)>(UK|BE|NL|MD|DE)$/
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
+type Announcement = {
+  id: string
+  title: string
+  message: string
+  driver_ids: string[]
+  routes: string[]
+  starts_on: string
+  ends_on: string
+  created_at: string
+  created_by: string
+}
+
+function todayMoldova(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Chisinau' }).format(new Date())
+}
+
+async function loadAnnouncements(admin: ReturnType<typeof createClient>): Promise<Announcement[]> {
+  const { data, error } = await admin.storage.from(ANN_BUCKET).download(ANN_FILE)
+  if (error || !data) return [] // inca nu exista nimic salvat
+  try {
+    const parsed = JSON.parse(await data.text())
+    return Array.isArray(parsed) ? (parsed as Announcement[]) : []
+  } catch {
+    console.error('announcements: JSON invalid in storage')
+    return []
+  }
+}
+
+async function writeAnnouncements(
+  admin: ReturnType<typeof createClient>,
+  list: Announcement[]
+): Promise<string | null> {
+  const payload = JSON.stringify(list)
+  const upload = () =>
+    admin.storage.from(ANN_BUCKET).upload(ANN_FILE, payload, {
+      upsert: true,
+      contentType: 'application/json',
+      cacheControl: '0',
+    })
+  let { error } = await upload()
+  if (error && /not found/i.test(error.message)) {
+    const { error: bucketErr } = await admin.storage.createBucket(ANN_BUCKET, { public: false })
+    if (bucketErr && !/already exists/i.test(bucketErr.message)) return bucketErr.message
+    ;({ error } = await upload())
+  }
+  return error ? error.message : null
+}
+
+async function saveAnnouncement(
+  admin: ReturnType<typeof createClient>,
+  body: Record<string, unknown>,
+  callerId: string,
+  res: VercelResponse
+) {
+  const a = (body.announcement ?? {}) as Record<string, unknown>
+  const title = typeof a.title === 'string' ? a.title.trim().slice(0, 200) : ''
+  const message = typeof a.message === 'string' ? a.message.trim().slice(0, 4000) : ''
+  const startsOn = typeof a.starts_on === 'string' ? a.starts_on : ''
+  const endsOn = typeof a.ends_on === 'string' ? a.ends_on : ''
+  const driverIds = Array.isArray(a.driver_ids)
+    ? Array.from(new Set(a.driver_ids.filter((x): x is string => typeof x === 'string' && x.length > 0)))
+    : []
+  const routes = Array.isArray(a.routes)
+    ? Array.from(new Set(a.routes.filter((x): x is string => typeof x === 'string' && ROUTE_KEY_RE.test(x))))
+    : []
+
+  if (!title && !message) {
+    return res.status(400).json({ error: 'Scrie titlul sau textul anunțului' })
+  }
+  if (!DATE_RE.test(startsOn) || !DATE_RE.test(endsOn)) {
+    return res.status(400).json({ error: 'Alege perioada (de la … până la …)' })
+  }
+  if (endsOn < startsOn) {
+    return res.status(400).json({ error: 'Data de sfârșit e înaintea datei de început' })
+  }
+
+  const list = await loadAnnouncements(admin)
+  const id = typeof a.id === 'string' && a.id ? a.id : crypto.randomUUID()
+  const existing = list.find((x) => x.id === id)
+  const next: Announcement = {
+    id,
+    title,
+    message,
+    driver_ids: driverIds,
+    routes,
+    starts_on: startsOn,
+    ends_on: endsOn,
+    created_at: existing?.created_at ?? new Date().toISOString(),
+    created_by: existing?.created_by ?? callerId,
+  }
+  const updated = existing ? list.map((x) => (x.id === id ? next : x)) : [next, ...list]
+
+  const err = await writeAnnouncements(admin, updated)
+  if (err) return res.status(500).json({ error: `Eroare la salvare: ${err}` })
+  return res.status(200).json({ success: true, announcement: next })
+}
+
+async function deleteAnnouncement(
+  admin: ReturnType<typeof createClient>,
+  body: Record<string, unknown>,
+  res: VercelResponse
+) {
+  const id = typeof body.id === 'string' ? body.id : ''
+  if (!id) return res.status(400).json({ error: 'Lipsește id' })
+  const list = await loadAnnouncements(admin)
+  const err = await writeAnnouncements(admin, list.filter((x) => x.id !== id))
+  if (err) return res.status(500).json({ error: `Eroare la ștergere: ${err}` })
+  return res.status(200).json({ success: true })
+}
+
+// Anunturile active azi care il privesc pe utilizatorul logat
+async function myAnnouncements(
+  admin: ReturnType<typeof createClient>,
+  userId: string,
+  res: VercelResponse
+) {
+  const today = todayMoldova()
+  const active = (await loadAnnouncements(admin)).filter(
+    (a) => a.starts_on <= today && today <= a.ends_on
+  )
+  if (active.length === 0) return res.status(200).json({ announcements: [] })
+
+  let myRoutes = new Set<string>()
+  if (active.some((a) => a.driver_ids.length === 0 && a.routes.length > 0)) {
+    const { data } = await admin
+      .from('driver_route_ranges')
+      .select('origin, destination')
+      .eq('driver_id', userId)
+    myRoutes = new Set(
+      ((data ?? []) as { origin: string; destination: string }[]).map((r) => `${r.origin}>${r.destination}`)
+    )
+  }
+
+  const mine = active.filter((a) => {
+    if (a.driver_ids.length > 0) return a.driver_ids.includes(userId)
+    if (a.routes.length === 0) return true
+    return a.routes.some((r) => myRoutes.has(r))
+  })
+
+  return res.status(200).json({
+    announcements: mine.map(({ id, title, message, starts_on, ends_on }) => ({
+      id,
+      title,
+      message,
+      starts_on,
+      ends_on,
+    })),
+  })
 }

@@ -139,7 +139,7 @@ export function useUpdateDriver() {
 // Apeleaza endpoint-ul serverless de pe Vercel (`api/admin-drivers.ts`), care
 // face operatiile ce ating auth.users cu service role.
 // Nota: in `npm run dev` (Vite) ruta /api nu exista — pentru test local: `npx vercel dev`.
-async function invokeAdminApi<T>(
+export async function invokeAdminApi<T>(
   action: string,
   payload: Record<string, unknown>,
   retried = false

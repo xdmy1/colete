@@ -9,6 +9,7 @@ import {
 } from '../hooks/useParcels'
 import { formatPrice, getDestLabel, calcAutoPrice, matchesAddedDateTime, normalizePhone, cleanPhone2, hasPhoneNumber, compareBySeriesThenNumber } from '../lib/utils'
 import CashReportModal from '../components/CashReportModal'
+import DriverAnnouncements from '../components/DriverAnnouncements'
 import { buildCashReport, weekStart } from '../lib/cashReport'
 import { backdropClose } from '../lib/backdropClose'
 import type { Parcel, ContactDetails } from '../lib/types'
@@ -158,6 +159,8 @@ export default function DriverHome() {
         </div>
       }
     >
+      <DriverAnnouncements userId={profile?.id} />
+
       {isLoading ? (
         <div className="flex items-center justify-center py-20">
           <div className="w-8 h-8 border-2 border-pill-green-border border-t-transparent rounded-full animate-spin" />

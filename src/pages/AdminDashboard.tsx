@@ -22,6 +22,7 @@ import { formatPrice, getDestLabel, ROUTES, calcAutoPrice, matchesAddedDateTime,
 import type { DestinationCode } from '../lib/utils'
 import { exportParcelsToExcel } from '../lib/exportExcel'
 import CashReportModal from '../components/CashReportModal'
+import AnnouncementsModal from '../components/AnnouncementsModal'
 import { buildCashReport, weekStart } from '../lib/cashReport'
 import { backdropClose } from '../lib/backdropClose'
 import type { Parcel, Profile, DriverRouteInput, ContactDetails } from '../lib/types'
@@ -88,6 +89,7 @@ export default function AdminDashboard() {
   const [isExporting, setIsExporting] = useState(false)
   const [showCashReport, setShowCashReport] = useState(false)
   const [showDriverManager, setShowDriverManager] = useState(false)
+  const [showAnnouncements, setShowAnnouncements] = useState(false)
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) => {
@@ -280,6 +282,12 @@ export default function AdminDashboard() {
               className="px-3 py-1.5 rounded-full text-sm font-medium text-indigo-600 border border-indigo-200 hover:bg-indigo-50 transition-colors"
             >
               Șoferi
+            </button>
+            <button
+              onClick={() => setShowAnnouncements(true)}
+              className="px-3 py-1.5 rounded-full text-sm font-medium text-amber-600 border border-amber-200 hover:bg-amber-50 transition-colors"
+            >
+              Anunțuri
             </button>
             <button
               onClick={() => navigate('/archive')}
@@ -843,6 +851,11 @@ export default function AdminDashboard() {
           currentUserId={profile?.id}
           onClose={() => setShowDriverManager(false)}
         />
+      )}
+
+      {/* Anunturi pentru soferi */}
+      {showAnnouncements && (
+        <AnnouncementsModal drivers={drivers ?? []} onClose={() => setShowAnnouncements(false)} />
       )}
 
       {/* Detail / Edit Modal */}
